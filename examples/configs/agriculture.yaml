@@ -1,0 +1,197 @@
+# Smart Agriculture / Greenhouse System Configuration
+# Demonstrates the IoT SDK with sensors, actuators, and controllers
+
+system:
+  name: "smart-greenhouse"
+  mode: "simulation"  # simulation | hardware | hybrid
+
+  simulation:
+    time_scale: 10.0  # 10x speed for faster demo
+    environment:
+      initial_hour: 8.0  # Start at 8 AM
+      soil:
+        initial_moisture: 45.0
+        field_capacity: 80.0
+        wilting_point: 25.0
+        irrigation_rate: 8.0  # % per minute
+      temperature:
+        base_temperature: 22.0
+        daily_amplitude: 8.0
+        greenhouse_enabled: true
+        greenhouse_gain: 5.0
+      humidity:
+        base_humidity: 55.0
+
+  broker:
+    type: local
+
+  api:
+    enabled: true
+    host: "0.0.0.0"
+    port: 8080
+
+  logging:
+    level: INFO
+    format: text
+
+components:
+  # ===== SENSORS =====
+
+  # Soil Moisture Sensor - Zone 1
+  - id: soil-sensor-1
+    type: sensor.soil_moisture
+    name: "Zone 1 Soil Moisture"
+    backend: simulated
+    config:
+      interval: 30  # Read every 30 seconds
+      topic: sensors/soil/zone1
+      zone: 0
+      location:
+        zone: "zone1"
+        position: "center"
+      simulation:
+        base_value: 45.0
+        noise_stddev: 2.0
+      dry_threshold: 30.0
+      wet_threshold: 70.0
+
+  # Temperature Sensor
+  - id: temp-sensor-1
+    type: sensor.temperature
+    name: "Greenhouse Temperature"
+    backend: simulated
+    config:
+      interval: 60  # Read every minute
+      topic: sensors/temperature/greenhouse
+      location:
+        zone: "greenhouse"
+        position: "center"
+      simulation:
+        base_value: 22.0
+        noise_stddev: 0.5
+
+  # Humidity Sensor
+  - id: humidity-sensor-1
+    type: sensor.humidity
+    name: "Greenhouse Humidity"
+    backend: simulated
+    config:
+      interval: 60
+      topic: sensors/humidity/greenhouse
+      location:
+        zone: "greenhouse"
+        position: "center"
+      simulation:
+        base_value: 55.0
+        noise_stddev: 3.0
+
+  # ===== ACTUATORS =====
+
+  # Irrigation Pump
+  - id: pump-1
+    type: actuator.pump
+    name: "Zone 1 Irrigation Pump"
+    backend: simulated
+    config:
+      status_topic: actuators/pump/zone1/status
+      command_topic: actuators/pump/zone1/command
+      zone: 0
+      flow_rate: 10.0  # Liters per minute
+      max_runtime: 600  # Max 10 minutes continuous
+      simulation:
+        response_time_ms: 500
+
+  # Ventilation Relay
+  - id: vent-relay-1
+    type: actuator.relay
+    name: "Ventilation Fan Relay"
+    backend: simulated
+    config:
+      status_topic: actuators/vent/greenhouse/status
+      command_topic: actuators/vent/greenhouse/command
+      normally_open: true
+      simulation:
+        response_time_ms: 50
+
+  # ===== CONTROLLERS =====
+
+  # Irrigation Controller (Hysteresis)
+  # Turns pump ON when moisture < 30%, OFF when > 60%
+  - id: irrigation-controller
+    type: controller.hysteresis
+    name: "Irrigation Controller"
+    config:
+      input_topic: sensors/soil/zone1
+      output_topic: actuators/pump/zone1/command
+      target_actuator: pump-1
+      actuator_command_topic: actuators/pump/zone1/command
+      low_threshold: 30.0   # Turn ON below 30%
+      high_threshold: 60.0  # Turn OFF above 60%
+      value_key: value
+
+  # Temperature Alert (Threshold)
+  # Alert when temperature > 35°C
+  - id: temp-alert
+    type: processor.threshold
+    name: "High Temperature Alert"
+    config:
+      input_topic: sensors/temperature/greenhouse
+      output_topic: alerts/temperature
+      threshold: 35.0
+      comparison: above
+      alert_type: high_temperature
+      severity: warning
+      hysteresis: 2.0  # Clear when below 33°C
+
+  # Low Moisture Alert (Threshold)
+  # Alert when soil moisture < 25% (critical)
+  - id: moisture-alert
+    type: processor.threshold
+    name: "Critical Low Moisture Alert"
+    config:
+      input_topic: sensors/soil/zone1
+      output_topic: alerts/moisture
+      threshold: 25.0
+      comparison: below
+      alert_type: critical_low_moisture
+      severity: critical
+      hysteresis: 5.0
+
+# Scenarios for testing
+scenarios:
+  normal_operation:
+    description: "Normal daily operation"
+    duration: 86400  # 24 hours
+    events: []
+
+  drought_conditions:
+    description: "Simulated drought - high evaporation, no rain"
+    duration: 172800  # 48 hours
+    events:
+      - time: 0
+        action: set_weather
+        parameters:
+          temperature_offset: 5.0
+          is_raining: false
+
+  pump_failure:
+    description: "Pump fails after 2 hours"
+    duration: 28800  # 8 hours
+    events:
+      - time: 7200  # 2 hours
+        action: inject_fault
+        parameters:
+          fault_type: actuator_stuck_off
+          target: pump-1
+          duration: 3600  # 1 hour
+
+  sensor_drift:
+    description: "Soil sensor develops drift"
+    duration: 43200  # 12 hours
+    events:
+      - time: 3600
+        action: inject_fault
+        parameters:
+          fault_type: sensor_drift
+          target: soil-sensor-1
+          drift_rate: 0.5  # % per hour
